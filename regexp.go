@@ -370,7 +370,7 @@ func (v routeRegexpGroup) setMatch(req *http.Request, m *RouteMatch, r *Route) {
 			p1 := strings.HasSuffix(path, "/")
 			p2 := strings.HasSuffix(v.path.template, "/")
 			if p1 != p2 {
-				p := req.URL.Path
+				p := path
 				if p1 {
 					p = p[:len(p)-1]
 				} else {

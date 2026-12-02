@@ -1575,6 +1575,116 @@ func TestUseEncodedPath(t *testing.T) {
 	}
 }
 
+func TestUseEncodedPathCleanRedirect(t *testing.T) {
+	r := NewRouter()
+	r.UseEncodedPath()
+	r.HandleFunc("/files/{name}", func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprintf(w, "name=%s", Vars(req)["name"])
+	})
+
+	tests := []struct {
+		name         string
+		requestURL   string
+		wantStatus   int
+		wantLocation string
+	}{
+		{
+			name:         "clean redirect keeps single-encoded slash and query",
+			requestURL:   "http://localhost//files/a%2Fb?x=1",
+			wantStatus:   http.StatusMovedPermanently,
+			wantLocation: "http://localhost/files/a%2Fb?x=1",
+		},
+		{
+			name:         "clean redirect keeps encoded dot segments",
+			requestURL:   "http://localhost/files/./a%2Fb",
+			wantStatus:   http.StatusMovedPermanently,
+			wantLocation: "http://localhost/files/a%2Fb",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			req := newRequest("GET", test.requestURL)
+			res := NewRecorder()
+			r.ServeHTTP(res, req)
+
+			if res.Code != test.wantStatus {
+				t.Fatalf("expected status %d, got %d", test.wantStatus, res.Code)
+			}
+			if got := res.HeaderMap.Get("Location"); got != test.wantLocation {
+				t.Fatalf("expected Location %q, got %q", test.wantLocation, got)
+			}
+
+			// Following the redirect must reach the original route with the
+			// encoded segment preserved, instead of bouncing forever.
+			redirectReq := newRequest("GET", test.wantLocation)
+			redirectRes := NewRecorder()
+			r.ServeHTTP(redirectRes, redirectReq)
+			if redirectRes.Code != http.StatusOK {
+				t.Fatalf("redirected request should match the route, got status %d", redirectRes.Code)
+			}
+			if got, want := redirectRes.Body.String(), "name=a%2Fb"; got != want {
+				t.Fatalf("expected response %q, got %q", want, got)
+			}
+		})
+	}
+}
+
+func TestUseEncodedPathStrictSlashRedirect(t *testing.T) {
+	tests := []struct {
+		name         string
+		template     string
+		requestURL   string
+		wantLocation string
+	}{
+		{
+			name:         "adds trailing slash without decoding the encoded segment",
+			template:     "/files/{name}/",
+			requestURL:   "http://localhost/files/a%2Fb",
+			wantLocation: "http://localhost/files/a%2Fb/",
+		},
+		{
+			name:         "removes trailing slash without decoding the encoded segment",
+			template:     "/files/{name}",
+			requestURL:   "http://localhost/files/a%2Fb/",
+			wantLocation: "http://localhost/files/a%2Fb",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := NewRouter()
+			r.UseEncodedPath()
+			r.StrictSlash(true)
+			r.HandleFunc(test.template, func(w http.ResponseWriter, req *http.Request) {
+				fmt.Fprintf(w, "name=%s", Vars(req)["name"])
+			})
+
+			req := newRequest("GET", test.requestURL)
+			res := NewRecorder()
+			r.ServeHTTP(res, req)
+
+			if res.Code != http.StatusMovedPermanently {
+				t.Fatalf("expected status %d, got %d", http.StatusMovedPermanently, res.Code)
+			}
+			if got := res.HeaderMap.Get("Location"); got != test.wantLocation {
+				t.Fatalf("expected Location %q, got %q", test.wantLocation, got)
+			}
+
+			// The redirect target must land on the route without another hop.
+			redirectReq := newRequest("GET", test.wantLocation)
+			redirectRes := NewRecorder()
+			r.ServeHTTP(redirectRes, redirectReq)
+			if redirectRes.Code != http.StatusOK {
+				t.Fatalf("redirected request should match the route, got status %d", redirectRes.Code)
+			}
+			if got, want := redirectRes.Body.String(), "name=a%2Fb"; got != want {
+				t.Fatalf("expected response %q, got %q", want, got)
+			}
+		})
+	}
+}
+
 func TestWalkSingleDepth(t *testing.T) {
 	r0 := NewRouter()
 	r1 := NewRouter()

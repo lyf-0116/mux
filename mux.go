@@ -539,10 +539,22 @@ func cleanPath(p string) string {
 }
 
 // replaceURLPath prints an url.URL with a different path.
+//
+// p is always the canonical, escaped form of the path (the same value the
+// router matches against: req.URL.EscapedPath when UseEncodedPath is enabled,
+// req.URL.Path otherwise). It is written back to RawPath so the redirect
+// target preserves any percent-encoded segments instead of re-escaping them.
+// The query string and every other URL component are left untouched.
 func replaceURLPath(u *url.URL, p string) string {
 	// Operate on a copy of the request url.
 	u2 := *u
-	u2.Path = p
+	u2.RawPath = p
+	decodedPath, err := url.PathUnescape(p)
+	if err == nil {
+		u2.Path = decodedPath
+	} else {
+		u2.Path = p
+	}
 	return u2.String()
 }
 
